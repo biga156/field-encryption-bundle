@@ -26,7 +26,7 @@
         "symfony/config": "^6.4 || ^7.0",
         "symfony/uid": "^6.4 || ^7.0",
         "doctrine/orm": "^2.14 || ^3.0",
-        "doctrine/doctrine-bundle": "^2.11"
+        "doctrine/doctrine-bundle": "^2.11 || ^3.0"
     },
     "require-dev": {
         "phpunit/phpunit": "^10.0 || ^11.0",
