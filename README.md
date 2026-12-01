@@ -174,6 +174,18 @@ This bundle provides strong protection if only your database is compromised:
 
 ## Changelog
 
+### v1.5.1 (2026-12-01)
+
+#### Security & Tooling
+- Added GitHub Actions CI workflow (composer validate, tests, composer audit in warn-only mode).
+- Added CodeQL scanning workflow for PHP.
+- Added Dependabot configuration for Composer and GitHub Actions updates.
+- Added repository security policy at `.github/SECURITY.md`.
+
+#### Notes
+- This patch release is focused on repository security posture and release hygiene improvements.
+- No functional API changes compared to v1.5.0.
+
 ### v1.5.0 (2026-12-01)
 
 #### Security
