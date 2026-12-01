@@ -216,6 +216,21 @@ This bundle provides strong protection if only your database is compromised:
            fail_on_error: true
    ```
 
+## Release & Security Checklist
+
+Before tagging a new release:
+
+1. Run tests and security checks:
+   ```bash
+   composer validate
+   ./vendor/bin/phpunit --colors=never
+   composer audit
+   ```
+2. Ensure CI and CodeQL workflows are green.
+3. Review Dependabot PRs for dependency and GitHub Actions updates.
+4. Update changelog section for the new version.
+5. Create release tag and publish release notes.
+
 ## License
 
 MIT License - see [LICENSE](LICENSE)

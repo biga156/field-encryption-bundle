@@ -1,0 +1,47 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - 'release/**'
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php-version: ['8.2', '8.4']
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php-version }}
+          coverage: none
+          tools: composer:v2
+
+      - name: Validate composer
+        run: composer validate --strict --no-interaction
+
+      - name: Install dependencies
+        run: composer install --prefer-dist --no-progress --no-interaction
+
+      - name: Run tests
+        run: ./vendor/bin/phpunit --colors=never
+
+      - name: Composer audit (warn only)
+        id: audit
+        continue-on-error: true
+        run: composer audit --no-interaction
+
+      - name: Audit warning summary
+        if: steps.audit.outcome == 'failure'
+        run: |
+          echo "::warning title=Composer audit::Security advisories were detected. CI is warn-only by policy."
+
