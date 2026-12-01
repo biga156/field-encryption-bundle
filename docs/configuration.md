@@ -18,8 +18,7 @@ field_encryption:
     
     # Previous keys for rotation (optional)
     previous_keys:
-        - version: 1
-          key: '%env(FIELD_ENCRYPTION_KEY_V1)%'
+        1: '%env(FIELD_ENCRYPTION_KEY_V1)%'
     
     # Binary file encryption settings
     file_encryption:
@@ -32,6 +31,10 @@ field_encryption:
         enabled: true
         channel: 'security'    # Monolog channel
         level: 'info'          # Log level
+
+    # Decryption error handling (backward compatible default)
+    decryption:
+        fail_on_error: false
     
     # YAML-based entity configuration (alternative to attributes)
     entities:
@@ -43,6 +46,7 @@ field_encryption:
                     plain_property: plainEmail
                     hash_field: true
                     hash_property: emailHash
+                    hash_secure: false
                 firstName:
                     encrypted_property: firstName
                     plain_property: plainFirstName
@@ -91,14 +95,12 @@ key_version: 2
 
 Type: `array` | Default: `[]`
 
-List of previous encryption keys for backward compatibility during key rotation.
+Map of previous encryption keys indexed by key version for backward compatibility during key rotation.
 
 ```yaml
 previous_keys:
-    - version: 1
-      key: '%env(FIELD_ENCRYPTION_KEY_V1)%'
-    - version: 2
-      key: '%env(FIELD_ENCRYPTION_KEY_V2)%'
+    1: '%env(FIELD_ENCRYPTION_KEY_V1)%'
+    2: '%env(FIELD_ENCRYPTION_KEY_V2)%'
 ```
 
 ### `file_encryption`
@@ -175,6 +177,22 @@ logging:
     level: 'debug'
 ```
 
+### `decryption`
+
+Controls runtime behavior when encrypted payloads are invalid/corrupted.
+
+#### `decryption.fail_on_error`
+
+Type: `boolean` | Default: `false`
+
+- `false` (default): log decrypt errors and continue processing (backward compatible)
+- `true`: throw exception on decrypt error (strict mode)
+
+```yaml
+decryption:
+    fail_on_error: true
+```
+
 ### `entities`
 
 YAML-based entity field configuration. Alternative to using attributes.
@@ -189,6 +207,7 @@ entities:
                 plain_property: plainEmail
                 hash_field: true
                 hash_property: emailHash
+                hash_secure: false
 ```
 
 #### Entity Options
@@ -206,6 +225,7 @@ entities:
 | `plain_property` | string | `'plain' + Name` | Transient property name |
 | `hash_field` | bool | `false` | Create searchable hash |
 | `hash_property` | string | `name + 'Hash'` | Hash storage property |
+| `hash_secure` | bool | `false` | Use secureHash() (HMAC-SHA256) instead of hash() (SHA-256) |
 
 ## Environment Variables
 

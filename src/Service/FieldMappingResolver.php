@@ -41,12 +41,12 @@ class FieldMappingResolver
     private array $validatedClasses = [];
 
     /**
-     * @var array<string, array{id_property?: string, fields?: array<string, array{encrypted_property?: string, plain_property?: string, hash_field?: bool, hash_property?: string}>}>
+     * @var array<string, array{id_property?: string, fields?: array<string, array{encrypted_property?: string, plain_property?: string, hash_field?: bool, hash_property?: string, hash_secure?: bool}>}>
      */
     private array $yamlConfig;
 
     /**
-     * @param array<string, array{id_property?: string, fields?: array<string, array{encrypted_property?: string, plain_property?: string, hash_field?: bool, hash_property?: string}>}> $yamlConfig YAML configuration for entity field mappings
+     * @param array<string, array{id_property?: string, fields?: array<string, array{encrypted_property?: string, plain_property?: string, hash_field?: bool, hash_property?: string, hash_secure?: bool}>}> $yamlConfig YAML configuration for entity field mappings
      */
     public function __construct(array $yamlConfig = [])
     {
@@ -259,6 +259,7 @@ class FieldMappingResolver
             plainProperty: $encrypted->plainProperty ?? 'plain' . ucfirst($propertyName),
             hashField: $encrypted->hashField,
             hashProperty: $encrypted->hashProperty ?? ($encrypted->hashField ? $propertyName . 'Hash' : null),
+            secureHash: $encrypted->secureHash,
         );
     }
 
@@ -286,7 +287,7 @@ class FieldMappingResolver
      * Creates a FieldMapping from YAML configuration.
      *
      * @param string $propertyName The source property name
-     * @param array{encrypted_property?: string, plain_property?: string, hash_field?: bool, hash_property?: string} $config
+     * @param array{encrypted_property?: string, plain_property?: string, hash_field?: bool, hash_property?: string, hash_secure?: bool} $config
      */
     private function createMappingFromConfig(string $propertyName, array $config): FieldMapping
     {
@@ -296,6 +297,7 @@ class FieldMappingResolver
             plainProperty: $config['plain_property'] ?? 'plain' . ucfirst($propertyName),
             hashField: $config['hash_field'] ?? false,
             hashProperty: $config['hash_property'] ?? (($config['hash_field'] ?? false) ? $propertyName . 'Hash' : null),
+            secureHash: $config['hash_secure'] ?? false,
         );
     }
 

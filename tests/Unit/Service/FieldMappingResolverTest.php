@@ -20,7 +20,7 @@ class TestEntityForResolver
 {
     private ?int $id = null;
 
-    #[Encrypted(hashField: true, hashProperty: 'emailHash')]
+    #[Encrypted(hashField: true, hashProperty: 'emailHash', secureHash: true)]
     private ?string $email = null;
 
     private ?string $plainEmail = null;
@@ -269,7 +269,28 @@ class FieldMappingResolverTest extends TestCase
         $mappings = $this->resolver->getMappings($entity);
 
         $this->assertTrue($mappings['email']->hashField);
+        $this->assertTrue($mappings['email']->secureHash);
         $this->assertFalse($mappings['secret']->hashField);
+        $this->assertFalse($mappings['secret']->secureHash);
+    }
+
+    public function testYamlConfigSupportsSecureHash(): void
+    {
+        $resolver = new FieldMappingResolver([
+            TestEntityForResolver::class => [
+                'fields' => [
+                    'email' => [
+                        'hash_field' => true,
+                        'hash_property' => 'emailHash',
+                        'hash_secure' => true,
+                    ],
+                ],
+            ],
+        ]);
+
+        $mappings = $resolver->getMappings(new TestEntityForResolver());
+
+        $this->assertTrue($mappings['email']->secureHash);
     }
 
     public function testPropertyNotFoundException(): void

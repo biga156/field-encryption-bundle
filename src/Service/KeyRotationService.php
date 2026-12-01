@@ -213,6 +213,17 @@ class KeyRotationService
         $newEncryptedValue = $this->encryptionService->encrypt($plainValue, $entityId);
         $property->setValue($entity, $newEncryptedValue);
 
+        if ($mapping->hashField && $mapping->hashProperty !== null && $reflection->hasProperty($mapping->hashProperty)) {
+            $hashProperty = $reflection->getProperty($mapping->hashProperty);
+            $hashProperty->setAccessible(true);
+
+            $hash = $mapping->secureHash
+                ? $this->encryptionService->secureHash($plainValue)
+                : $this->encryptionService->hash($plainValue);
+
+            $hashProperty->setValue($entity, $hash);
+        }
+
         return true;
     }
 

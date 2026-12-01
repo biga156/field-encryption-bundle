@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Caeligo\FieldEncryptionBundle\Service;
 
+use Caeligo\FieldEncryptionBundle\Exception\EncryptionException;
+
 /**
  * Service for symmetric encryption and decryption using the AES-256-CBC algorithm.
  *
@@ -32,9 +34,12 @@ class FieldEncryptionService
      */
     private const HKDF_PURPOSE_ENCRYPTION = 'field-encryption-v1';
     private const HKDF_PURPOSE_HASHING = 'field-hashing-v1';
+    private const HKDF_PURPOSE_AUTHENTICATION = 'field-authentication-v1';
 
     private string $encryptionKey;
     private ?string $hashPepper;
+    /** @var array<int, string> */
+    private array $previousKeys;
 
     /**
      * Derived keys (cached for performance).
@@ -42,13 +47,15 @@ class FieldEncryptionService
     private ?string $derivedHashKey = null;
 
     /**
-     * @param string      $encryptionKey The encryption key from environment variable
-     * @param string|null $hashPepper    Optional separate pepper for hashing (defaults to encryption key)
+     * @param string            $encryptionKey The encryption key from environment variable
+     * @param string|null       $hashPepper    Optional separate pepper for hashing (defaults to encryption key)
+     * @param array<int,string> $previousKeys  Previous encryption keys for key rotation support
      */
-    public function __construct(string $encryptionKey, ?string $hashPepper = null)
+    public function __construct(string $encryptionKey, ?string $hashPepper = null, array $previousKeys = [])
     {
         $this->encryptionKey = $encryptionKey;
         $this->hashPepper = $hashPepper;
+        $this->previousKeys = array_values($previousKeys);
     }
 
     /**
@@ -68,14 +75,22 @@ class FieldEncryptionService
      */
     public function encrypt(string $value, string $entityId): string
     {
-        $key       = $this->deriveKey($entityId);
+        $key       = $this->deriveKey($entityId, $this->encryptionKey);
+        $authKey   = $this->deriveAuthKey($this->encryptionKey);
         $ivLength  = openssl_cipher_iv_length(self::CIPHER);
         $iv        = random_bytes($ivLength);
         $encrypted = openssl_encrypt($value, self::CIPHER, $key, 0, $iv);
 
+        if ($encrypted === false) {
+            throw EncryptionException::encryptionFailed('OpenSSL encryption failed');
+        }
+
+        $ivEncoded = base64_encode($iv);
+
         $payload = [
-            'iv'    => base64_encode($iv),
+            'iv'    => $ivEncoded,
             'value' => $encrypted,
+            'mac'   => $this->calculateMac($ivEncoded, $encrypted, $authKey),
         ];
 
         return base64_encode(json_encode($payload));
@@ -113,12 +128,16 @@ class FieldEncryptionService
             return null;
         }
 
-        $key = $this->deriveKey($entityId);
-        $iv  = base64_decode($decoded['iv'], true);
+        $keys = [$this->encryptionKey, ...$this->previousKeys];
 
-        $decrypted = openssl_decrypt($decoded['value'], self::CIPHER, $key, 0, $iv);
+        foreach ($keys as $masterKey) {
+            $decrypted = $this->decryptWithKey($decoded, $entityId, $masterKey);
+            if ($decrypted !== null) {
+                return $decrypted;
+            }
+        }
 
-        return false === $decrypted ? null : $decrypted;
+        return null;
     }
 
     /**
@@ -234,13 +253,61 @@ class FieldEncryptionService
      *
      * @return string The derived key for AES-256-CBC (32 bytes)
      */
-    private function deriveKey(string $entityId): string
+    private function deriveKey(string $entityId, string $masterKey): string
     {
         // Derive purpose-specific key using HKDF
-        $purposeKey = hash_hkdf('sha256', $this->encryptionKey, 32, self::HKDF_PURPOSE_ENCRYPTION);
+        $purposeKey = hash_hkdf('sha256', $masterKey, 32, self::HKDF_PURPOSE_ENCRYPTION);
 
         // Derive entity-specific key
         return hash_hmac('sha256', $entityId, $purposeKey);
+    }
+
+    /**
+     * Derives a key for payload authentication.
+     */
+    private function deriveAuthKey(string $masterKey): string
+    {
+        return hash_hkdf('sha256', $masterKey, 32, self::HKDF_PURPOSE_AUTHENTICATION);
+    }
+
+    /**
+     * Calculate MAC for payload integrity protection.
+     */
+    private function calculateMac(string $iv, string $value, string $authKey): string
+    {
+        return hash_hmac('sha256', $iv . '.' . $value, $authKey);
+    }
+
+    /**
+     * @param array{iv: mixed, value: mixed, mac?: mixed} $payload
+     */
+    private function decryptWithKey(array $payload, string $entityId, string $masterKey): ?string
+    {
+        if (!\is_string($payload['iv']) || !\is_string($payload['value'])) {
+            return null;
+        }
+
+        $iv = base64_decode($payload['iv'], true);
+        if ($iv === false) {
+            return null;
+        }
+
+        if (isset($payload['mac'])) {
+            if (!\is_string($payload['mac'])) {
+                return null;
+            }
+
+            $authKey = $this->deriveAuthKey($masterKey);
+            $expectedMac = $this->calculateMac($payload['iv'], $payload['value'], $authKey);
+            if (!hash_equals($expectedMac, $payload['mac'])) {
+                return null;
+            }
+        }
+
+        $key = $this->deriveKey($entityId, $masterKey);
+        $decrypted = openssl_decrypt($payload['value'], self::CIPHER, $key, 0, $iv);
+
+        return false === $decrypted ? null : $decrypted;
     }
 
     /**

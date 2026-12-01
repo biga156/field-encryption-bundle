@@ -3,13 +3,13 @@
 A Symfony bundle for transparent Doctrine entity field encryption using AES-256-CBC for string fields and AES-256-GCM for binary files.
 
 [![PHP](https://img.shields.io/badge/PHP-8.2%2B-blue.svg)](https://php.net)
-[![Symfony](https://img.shields.io/badge/Symfony-6.4%20%7C%207.x-black.svg)](https://symfony.com)
+[![Symfony](https://img.shields.io/badge/Symfony-6.4%20%7C%207.x%20%7C%208.x-black.svg)](https://symfony.com)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 ## Features
 
 - 🔐 **Automatic encryption/decryption** - Transparent for your application code
-- 📝 **String field encryption** - AES-256-CBC with HMAC-SHA256 hash for searching
+- 📝 **String field encryption** - AES-256-CBC with searchable hash support
 - 📁 **Binary file encryption** - AES-256-GCM for documents, images, etc.
 - 🔑 **HKDF key derivation** - Cryptographic key separation for different purposes
 - 🛡️ **Timing-safe comparison** - Protection against timing attacks on hash verification
@@ -22,7 +22,7 @@ A Symfony bundle for transparent Doctrine entity field encryption using AES-256-
 ## Requirements
 
 - PHP 8.2+
-- Symfony 6.4+ or 7.x
+- Symfony 6.4+ or 7.x or 8.x
 - Doctrine ORM 2.14+ or 3.x
 
 ## Installation
@@ -148,7 +148,7 @@ php bin/console field-encryption:generate-key
 php bin/console field-encryption:rotate-keys --wizard
 
 # Encrypt existing unencrypted data
-php bin/console field-encryption:encrypt-existing --dry-run
+php bin/console field-encryption:encrypt-existing "App\Entity\User" email --dry-run
 ```
 
 ## Security Considerations
@@ -167,10 +167,54 @@ This bundle provides strong protection if only your database is compromised:
 | Attacker sees | Can read? | Notes |
 |---------------|-----------|-------|
 | Encrypted fields | ❌ No | AES-256 encrypted |
-| Hash fields | ⚠️ Hash only | HMAC-SHA256, not reversible |
+| Hash fields | ⚠️ Hash only | One-way hash, not reversible |
 | Plain metadata | ✅ Yes | Store sensitive metadata separately |
 
 **Key requirement**: The encryption key must NOT be stored in the database.
+
+## Changelog
+
+### v1.5.0 (2026-12-01)
+
+#### Security
+- Added payload integrity MAC for newly encrypted string values.
+- Added decryption fallback support for `previous_keys` in string encryption to improve key-rotation safety.
+- Tightened Symfony dependency constraints to patched security ranges.
+
+#### Functional fixes
+- `field-encryption:encrypt-existing` now performs actual encryption for configured fields (attribute or YAML), instead of simulation-only behavior.
+- Empty plain values now clear encrypted/hash columns to avoid stale ciphertext.
+
+#### Compatibility
+- Legacy string payloads without MAC remain decryptable.
+- Default runtime behavior remains non-breaking on file decrypt errors (logs and continues).  
+  Strict mode can be enabled with:
+  ```yaml
+  field_encryption:
+      decryption:
+          fail_on_error: true
+  ```
+- Existing hash storage logic remains unchanged (`hash()` / SHA-256) for backward compatibility.
+
+#### Recommended safe upgrade procedure (existing projects)
+1. Upgrade package version and deploy with unchanged field mappings first.
+2. Configure `previous_keys` during transition.
+3. Run:
+   ```bash
+   php bin/console field-encryption:rotate-keys --wizard
+   ```
+   to re-encrypt all existing data with integrity MAC payloads.
+4. For fields with searchable hashes, migrate to secure hashes explicitly:
+   - Attribute config: `#[Encrypted(hashField: true, secureHash: true)]`
+   - YAML config: `hash_field: true` + `hash_secure: true`
+5. Run key rotation again to rewrite hash columns with secure hashes.
+6. Rebuild indexes/constraints on hash columns (hash values change after secure-hash migration).
+7. (Optional) enable strict decrypt mode:
+   ```yaml
+   field_encryption:
+       decryption:
+           fail_on_error: true
+   ```
 
 ## License
 

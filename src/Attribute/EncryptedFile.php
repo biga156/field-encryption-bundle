@@ -19,7 +19,7 @@ use Caeligo\FieldEncryptionBundle\Model\EncryptedFileData;
  * - Optional metadata properties (mimeType, originalName, originalSize)
  * - Support for both raw string and DTO plain types
  * - Configurable compression
- * - Chunk-based encryption for memory efficiency
+ * - Configurable defaults (size limits, compression)
  *
  * Usage with DTO (recommended):
  * ```php

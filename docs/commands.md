@@ -57,7 +57,7 @@ php bin/console field-encryption:rotate-keys
 | `--wizard` | Interactive wizard mode (recommended) |
 | `--dry-run` | Show what would be rotated without making changes |
 | `--entity=CLASS` | Rotate only a specific entity class |
-| `--batch-size=N` | Number of entities per batch (default: 50) |
+| `--batch-size=N` | Number of entities per batch (default: 100) |
 | `--continue` | Continue a previously interrupted rotation |
 
 ### Examples
@@ -102,8 +102,7 @@ The `--wizard` flag provides an interactive experience:
        encryption_key: '%env(FIELD_ENCRYPTION_KEY_V2)%'  # New key
        key_version: 2
        previous_keys:
-           - version: 1
-             key: '%env(FIELD_ENCRYPTION_KEY_V1)%'      # Old key
+           1: '%env(FIELD_ENCRYPTION_KEY_V1)%'          # Old key
    ```
 
 3. **Run the rotation**:
@@ -126,7 +125,7 @@ Rotation progress is saved to `var/field_encryption_rotation_progress.json`. Thi
 Encrypt data that was stored before encryption was enabled, or migrate unencrypted data to encrypted format.
 
 ```bash
-php bin/console field-encryption:encrypt-existing
+php bin/console field-encryption:encrypt-existing <EntityClass> <field>
 ```
 
 ### Options
@@ -134,24 +133,20 @@ php bin/console field-encryption:encrypt-existing
 | Option | Description |
 |--------|-------------|
 | `--dry-run` | Show what would be encrypted without making changes |
-| `--entity=CLASS` | Process only a specific entity class |
-| `--batch-size=N` | Number of entities per batch (default: 50) |
+| `--batch-size=N` | Number of entities per batch (default: 100) |
 | `--force` | Skip confirmation prompts |
 
 ### Examples
 
 ```bash
 # Preview what will be encrypted
-php bin/console field-encryption:encrypt-existing --dry-run
+php bin/console field-encryption:encrypt-existing "App\Entity\User" email --dry-run
 
 # Encrypt all unencrypted data
-php bin/console field-encryption:encrypt-existing
-
-# Encrypt specific entity
-php bin/console field-encryption:encrypt-existing --entity="App\Entity\User"
+php bin/console field-encryption:encrypt-existing "App\Entity\User" email
 
 # Skip confirmation (for automation)
-php bin/console field-encryption:encrypt-existing --force
+php bin/console field-encryption:encrypt-existing "App\Entity\User" email --force
 ```
 
 ### Use Cases
@@ -162,10 +157,10 @@ php bin/console field-encryption:encrypt-existing --force
 
 ### How It Works
 
-1. Scans for entities with encrypted field attributes
-2. Finds records where encrypted fields are empty but plain fields have data
-3. Encrypts the plain values and stores in encrypted fields
-4. Computes hashes if `hashField: true`
+1. Loads the requested entity/field mapping
+2. Detects rows where the target field is not yet encrypted
+3. Encrypts the existing plaintext values and stores encrypted payloads
+4. Computes hashes when the field mapping requires hash storage
 
 ---
 
@@ -189,7 +184,7 @@ php bin/console field-encryption:encrypt-existing --force
 php bin/console field-encryption:rotate-keys --no-interaction --batch-size=100
 
 # Encrypt existing with force flag
-php bin/console field-encryption:encrypt-existing --force
+php bin/console field-encryption:encrypt-existing "App\Entity\User" email --force
 ```
 
 ### Checking Rotation Status
