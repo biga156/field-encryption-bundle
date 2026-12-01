@@ -7,8 +7,10 @@ namespace Caeligo\FieldEncryptionBundle\Command;
 use Caeligo\FieldEncryptionBundle\Service\BinaryEncryptionService;
 use Caeligo\FieldEncryptionBundle\Service\FieldEncryptionService;
 use Caeligo\FieldEncryptionBundle\Service\FieldMappingResolver;
-use Caeligo\FieldEncryptionBundle\Service\KeyRotationService;
+use Caeligo\FieldEncryptionBundle\Service\FieldMapping;
+use Caeligo\FieldEncryptionBundle\Service\FileFieldMapping;
 use Doctrine\ORM\EntityManagerInterface;
+use ReflectionClass;
 use Symfony\Component\Console\Attribute\AsCommand;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Helper\ProgressBar;
@@ -19,7 +21,6 @@ use Symfony\Component\Console\Output\OutputInterface;
 use Symfony\Component\Console\Style\SymfonyStyle;
 use Symfony\Component\Uid\Ulid;
 use Symfony\Component\Uid\Uuid;
-use ReflectionClass;
 
 /**
  * Console command to encrypt existing unencrypted data in the database.
@@ -41,7 +42,9 @@ use ReflectionClass;
 class EncryptExistingDataCommand extends Command
 {
     public function __construct(
-        private KeyRotationService $keyRotationService,
+        private FieldEncryptionService $fieldEncryptionService,
+        private BinaryEncryptionService $binaryEncryptionService,
+        private FieldMappingResolver $mappingResolver,
         private EntityManagerInterface $entityManager,
     ) {
         parent::__construct();
@@ -58,7 +61,7 @@ class EncryptExistingDataCommand extends Command
             ->addArgument(
                 'field',
                 InputArgument::REQUIRED,
-                'The field name to encrypt (must have #[Encrypted] or #[EncryptedFile] attribute)'
+                'The field name to encrypt (must be configured for encryption by attribute or YAML)'
             )
             ->addOption(
                 'batch-size',
@@ -103,9 +106,8 @@ This is useful when:
         <info>php %command.full_name% "App\Entity\Document" content --batch-size=50</info>
 
 <comment>Note:</comment>
-The field must already have the appropriate encryption attribute (#[Encrypted]
-or #[EncryptedFile]) configured. The command will detect whether the data is
-already encrypted and skip those records.
+The field must already be configured for encryption (via attribute or YAML).
+The command detects already encrypted values and skips those records.
 HELP);
     }
 
@@ -136,24 +138,25 @@ HELP);
             $io->note('DRY RUN MODE - No changes will be made');
         }
 
-        // Get field mapping
         $reflection = new ReflectionClass($entityClass);
-
         if (!$reflection->hasProperty($fieldName)) {
             $io->error('Field not found on entity: ' . $fieldName);
             return Command::FAILURE;
         }
 
-        $property = $reflection->getProperty($fieldName);
-        $encryptedAttrs = $property->getAttributes(\Caeligo\FieldEncryptionBundle\Attribute\Encrypted::class);
-        $fileAttrs = $property->getAttributes(\Caeligo\FieldEncryptionBundle\Attribute\EncryptedFile::class);
+        $probeEntity = $reflection->newInstanceWithoutConstructor();
+        $stringMappings = $this->mappingResolver->getMappings($probeEntity);
+        $fileMappings = $this->mappingResolver->getFileMappings($probeEntity);
 
-        if (empty($encryptedAttrs) && empty($fileAttrs)) {
-            $io->error('Field does not have #[Encrypted] or #[EncryptedFile] attribute: ' . $fieldName);
+        $stringMapping = $stringMappings[$fieldName] ?? null;
+        $fileMapping = $fileMappings[$fieldName] ?? null;
+
+        if (!$stringMapping instanceof FieldMapping && !$fileMapping instanceof FileFieldMapping) {
+            $io->error('Field is not configured for encryption: ' . $fieldName);
             return Command::FAILURE;
         }
 
-        $isFileField = !empty($fileAttrs);
+        $mapping = $fileMapping ?? $stringMapping;
 
         // Count entities
         $totalCount = $this->getEntityCount($entityClass);
@@ -175,8 +178,7 @@ HELP);
         // Process entities
         $stats = $this->processEntities(
             $entityClass,
-            $fieldName,
-            $isFileField,
+            $mapping,
             $batchSize,
             $dryRun,
             $output,
@@ -208,8 +210,7 @@ HELP);
      */
     private function processEntities(
         string $entityClass,
-        string $fieldName,
-        bool $isFileField,
+        FieldMapping|FileFieldMapping $mapping,
         int $batchSize,
         bool $dryRun,
         OutputInterface $output,
@@ -240,7 +241,7 @@ HELP);
 
             foreach ($entities as $entity) {
                 try {
-                    $result = $this->processEntity($entity, $fieldName, $isFileField, $dryRun);
+                    $result = $this->processEntity($entity, $mapping, $dryRun);
 
                     if ($result === 'encrypted') {
                         $stats['encrypted']++;
@@ -275,27 +276,31 @@ HELP);
      */
     private function processEntity(
         object $entity,
-        string $fieldName,
-        bool $isFileField,
+        FieldMapping|FileFieldMapping $mapping,
         bool $dryRun,
     ): string {
         $reflection = new ReflectionClass($entity);
-        $property = $reflection->getProperty($fieldName);
-        $property->setAccessible(true);
+        $isFileField = $mapping instanceof FileFieldMapping;
+        $encryptedPropertyName = $isFileField ? $mapping->sourceProperty : $mapping->encryptedProperty;
 
-        $value = $property->getValue($entity);
-
-        if ($value === null) {
+        $encryptedValue = $this->getPropertyValue($entity, $reflection, $encryptedPropertyName);
+        if ($encryptedValue === null) {
             return 'skipped';
         }
 
-        // Handle BLOB resource
-        if (is_resource($value)) {
-            $value = stream_get_contents($value);
+        if (is_resource($encryptedValue)) {
+            $encryptedValue = stream_get_contents($encryptedValue);
+            if ($encryptedValue === false) {
+                throw new \RuntimeException('Failed to read BLOB stream');
+            }
+        }
+
+        if (!is_string($encryptedValue)) {
+            return 'skipped';
         }
 
         // Check if already encrypted
-        if ($this->isAlreadyEncrypted($value, $isFileField)) {
+        if ($this->isAlreadyEncrypted($encryptedValue, $isFileField)) {
             return 'skipped';
         }
 
@@ -309,16 +314,28 @@ HELP);
             throw new \RuntimeException('Could not get entity ID');
         }
 
-        // Note: The actual encryption happens through the Doctrine listener
-        // when the entity is flushed. We just need to ensure the plain value
-        // is set properly.
+        if ($mapping instanceof FieldMapping) {
+            $newEncryptedValue = $this->fieldEncryptionService->encrypt($encryptedValue, $entityId);
+            $this->setPropertyValue($entity, $reflection, $mapping->encryptedProperty, $newEncryptedValue);
 
-        // For string fields, set the plain property
-        // For file fields, this would need to be handled differently
-        // depending on the plain type (DTO vs string)
-
-        // This is a simplified approach - in practice, you'd want to
-        // trigger the encryption service directly here
+            if ($mapping->hashField && $mapping->hashProperty !== null) {
+                $hash = $mapping->secureHash
+                    ? $this->fieldEncryptionService->secureHash($encryptedValue)
+                    : $this->fieldEncryptionService->hash($encryptedValue);
+                $this->setPropertyValue($entity, $reflection, $mapping->hashProperty, $hash);
+            }
+        } else {
+            $metadata = $this->extractMetadata($entity, $reflection, $mapping, $encryptedValue);
+            $newEncryptedValue = $this->binaryEncryptionService->encrypt(
+                $encryptedValue,
+                $entityId,
+                $metadata,
+                $mapping->compress,
+                $mapping->maxSize,
+                $mapping->chunkSize,
+            );
+            $this->setPropertyValue($entity, $reflection, $mapping->sourceProperty, $newEncryptedValue);
+        }
 
         return 'encrypted';
     }
@@ -348,14 +365,66 @@ HELP);
      */
     private function getEntityId(object $entity): ?string
     {
-        if (!method_exists($entity, 'getId')) {
+        $idMethod = $this->mappingResolver->getIdMethod($entity);
+        if (!method_exists($entity, $idMethod)) {
             return null;
         }
 
-        $id = $entity->getId();
+        $id = $entity->{$idMethod}();
 
         if ($id === null) {
             return null;
+        }
+
+        /**
+         * @return array<string, mixed>
+         */
+        private function extractMetadata(
+            object $entity,
+            ReflectionClass $reflection,
+            FileFieldMapping $mapping,
+            string $content,
+        ): array {
+            $metadata = [];
+
+            if ($mapping->mimeTypeProperty !== null) {
+                $metadata['mimeType'] = $this->getPropertyValue($entity, $reflection, $mapping->mimeTypeProperty);
+            }
+            if ($mapping->originalNameProperty !== null) {
+                $metadata['originalName'] = $this->getPropertyValue($entity, $reflection, $mapping->originalNameProperty);
+            }
+            if ($mapping->originalSizeProperty !== null) {
+                $metadata['originalSize'] = $this->getPropertyValue($entity, $reflection, $mapping->originalSizeProperty) ?? strlen($content);
+            }
+
+            return $metadata;
+        }
+
+        private function getPropertyValue(object $entity, ReflectionClass $reflection, string $propertyName): mixed
+        {
+            if (!$reflection->hasProperty($propertyName)) {
+                return null;
+            }
+
+            $property = $reflection->getProperty($propertyName);
+            $property->setAccessible(true);
+
+            return $property->getValue($entity);
+        }
+
+        private function setPropertyValue(
+            object $entity,
+            ReflectionClass $reflection,
+            string $propertyName,
+            mixed $value,
+        ): void {
+            if (!$reflection->hasProperty($propertyName)) {
+                throw new \RuntimeException(sprintf('Property "%s" does not exist on %s', $propertyName, $entity::class));
+            }
+
+            $property = $reflection->getProperty($propertyName);
+            $property->setAccessible(true);
+            $property->setValue($entity, $value);
         }
 
         if ($id instanceof Ulid || $id instanceof Uuid) {

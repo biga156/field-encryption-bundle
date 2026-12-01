@@ -335,4 +335,56 @@ class FieldEncryptionServiceTest extends TestCase
 
         $this->assertNotEquals($plaintext, $decrypted);
     }
+
+    public function testDecryptWithPreviousKeySupport(): void
+    {
+        $oldKey = 'b1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6b1b2';
+        $newKey = 'c1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6c1c2';
+
+        $oldService = new FieldEncryptionService($oldKey);
+        $newService = new FieldEncryptionService($newKey, null, [$oldKey]);
+
+        $plaintext = 'rotation-test';
+        $entityId = 'entity-123';
+        $encrypted = $oldService->encrypt($plaintext, $entityId);
+
+        $this->assertEquals($plaintext, $newService->decrypt($encrypted, $entityId));
+    }
+
+    public function testDecryptRejectsTamperedMacPayload(): void
+    {
+        $plaintext = 'sensitive data';
+        $entityId = 'entity-123';
+
+        $encrypted = $this->service->encrypt($plaintext, $entityId);
+        $payloadJson = base64_decode($encrypted, true);
+        $this->assertNotFalse($payloadJson);
+
+        $payload = json_decode($payloadJson, true);
+        $this->assertIsArray($payload);
+        $payload['value'] = $payload['value'] . 'tampered';
+
+        $tampered = base64_encode((string) json_encode($payload));
+
+        $this->assertNull($this->service->decrypt($tampered, $entityId));
+    }
+
+    public function testDecryptLegacyPayloadWithoutMac(): void
+    {
+        $plaintext = 'legacy payload';
+        $entityId = 'legacy-entity';
+
+        $purposeKey = hash_hkdf('sha256', self::TEST_KEY, 32, 'field-encryption-v1');
+        $key = hash_hmac('sha256', $entityId, $purposeKey);
+        $iv = random_bytes(openssl_cipher_iv_length('aes-256-cbc'));
+        $value = openssl_encrypt($plaintext, 'aes-256-cbc', $key, 0, $iv);
+        $this->assertNotFalse($value);
+
+        $legacyPayload = base64_encode((string) json_encode([
+            'iv' => base64_encode($iv),
+            'value' => $value,
+        ]));
+
+        $this->assertEquals($plaintext, $this->service->decrypt($legacyPayload, $entityId));
+    }
 }

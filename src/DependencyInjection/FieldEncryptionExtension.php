@@ -44,11 +44,13 @@ class FieldEncryptionExtension extends Extension
         $container->setParameter('field_encryption.logging.enabled', $config['logging']['enabled']);
         $container->setParameter('field_encryption.logging.channel', $config['logging']['channel']);
         $container->setParameter('field_encryption.logging.level', $config['logging']['level']);
+        $container->setParameter('field_encryption.decryption.fail_on_error', $config['decryption']['fail_on_error']);
 
         // Register FieldEncryptionService (for string fields)
         $encryptionServiceDef = new Definition(FieldEncryptionService::class);
         $encryptionServiceDef->setArgument('$encryptionKey', '%field_encryption.encryption_key%');
         $encryptionServiceDef->setArgument('$hashPepper', '%field_encryption.hash_pepper%');
+        $encryptionServiceDef->setArgument('$previousKeys', '%field_encryption.previous_keys%');
         $encryptionServiceDef->setPublic(false);
         $container->setDefinition(FieldEncryptionService::class, $encryptionServiceDef);
         $container->setAlias('field_encryption.encryption_service', FieldEncryptionService::class);
@@ -88,6 +90,7 @@ class FieldEncryptionExtension extends Extension
         $listenerDef->setArgument(1, new Reference(FieldMappingResolver::class));
         $listenerDef->setArgument(2, new Reference(BinaryEncryptionService::class));
         $listenerDef->setArgument(3, $loggerRef);
+        $listenerDef->setArgument(4, '%field_encryption.decryption.fail_on_error%');
         $listenerDef->addTag('doctrine.event_listener', ['event' => 'prePersist']);
         $listenerDef->addTag('doctrine.event_listener', ['event' => 'preUpdate']);
         $listenerDef->addTag('doctrine.event_listener', ['event' => 'postLoad']);
@@ -120,8 +123,10 @@ class FieldEncryptionExtension extends Extension
 
         // Register EncryptExistingDataCommand
         $encryptExistingCommandDef = new Definition(EncryptExistingDataCommand::class);
-        $encryptExistingCommandDef->setArgument(0, new Reference(KeyRotationService::class));
-        $encryptExistingCommandDef->setArgument(1, new Reference('doctrine.orm.entity_manager'));
+        $encryptExistingCommandDef->setArgument(0, new Reference(FieldEncryptionService::class));
+        $encryptExistingCommandDef->setArgument(1, new Reference(BinaryEncryptionService::class));
+        $encryptExistingCommandDef->setArgument(2, new Reference(FieldMappingResolver::class));
+        $encryptExistingCommandDef->setArgument(3, new Reference('doctrine.orm.entity_manager'));
         $encryptExistingCommandDef->addTag('console.command');
         $encryptExistingCommandDef->setPublic(false);
         $container->setDefinition(EncryptExistingDataCommand::class, $encryptExistingCommandDef);

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Caeligo\FieldEncryptionBundle\EventListener;
 
+use Caeligo\FieldEncryptionBundle\Exception\DecryptionException;
 use Caeligo\FieldEncryptionBundle\Model\EncryptedFileData;
 use Caeligo\FieldEncryptionBundle\Service\BinaryEncryptionService;
 use Caeligo\FieldEncryptionBundle\Service\FieldEncryptionService;
@@ -43,6 +44,7 @@ class FieldEncryptionListener
         private FieldMappingResolver $mappingResolver,
         private BinaryEncryptionService $binaryEncryptionService,
         private LoggerInterface $logger = new NullLogger(),
+        private bool $throwOnDecryptError = false,
     ) {
     }
 
@@ -174,6 +176,12 @@ class FieldEncryptionListener
         $plainValue = $this->getPropertyValue($entity, $reflection, $mapping->plainProperty);
 
         if (null === $plainValue || '' === $plainValue) {
+            $this->setPropertyValueDirect($entity, $reflection, $mapping->encryptedProperty, null);
+
+            if ($mapping->hashField && null !== $mapping->hashProperty) {
+                $this->setPropertyValueDirect($entity, $reflection, $mapping->hashProperty, null);
+            }
+
             return;
         }
 
@@ -183,7 +191,9 @@ class FieldEncryptionListener
 
         // Set hash if configured (also direct to avoid setter side effects)
         if ($mapping->hashField && null !== $mapping->hashProperty) {
-            $hash = $this->encryptionService->hash($plainValue);
+            $hash = $mapping->secureHash
+                ? $this->encryptionService->secureHash($plainValue)
+                : $this->encryptionService->hash($plainValue);
             $this->setPropertyValueDirect($entity, $reflection, $mapping->hashProperty, $hash);
         }
 
@@ -337,6 +347,15 @@ class FieldEncryptionListener
                 'field' => $mapping->sourceProperty,
                 'error' => $e->getMessage(),
             ]);
+
+            if ($this->throwOnDecryptError) {
+                throw DecryptionException::decryptionFailed(sprintf(
+                    'Failed to decrypt file field "%s" on entity "%s": %s',
+                    $mapping->sourceProperty,
+                    $entity::class,
+                    $e->getMessage(),
+                ));
+            }
         }
     }
 

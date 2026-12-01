@@ -8,8 +8,8 @@ String field encryption is designed for sensitive text data like emails, names, 
 
 - **Algorithm**: AES-256-CBC
 - **Key derivation**: HKDF-SHA256 for purpose separation, then HMAC-SHA256(entity_id, derived_key)
-- **Hash algorithm**: HMAC-SHA256 with dedicated hash key (derived via HKDF)
-- **Storage format**: Base64-encoded JSON containing IV and encrypted value
+- **Hash algorithm**: SHA-256 for `hash()` and HMAC-SHA256 for `secureHash()`
+- **Storage format**: Base64-encoded JSON containing IV, encrypted value, and MAC
 
 ## Security Features
 
@@ -21,6 +21,9 @@ The bundle uses HKDF (HMAC-based Key Derivation Function) to derive separate key
 Master Key
     ├── HKDF("field-encryption-v1") → Encryption Purpose Key
     │       └── HMAC(entity_id) → Entity-specific Encryption Key
+    │
+    ├── HKDF("field-authentication-v1") → Payload Authentication Key
+    │       └── HMAC(iv + ciphertext) → Integrity MAC
     │
     └── HKDF("field-hashing-v1") → Hashing Purpose Key
             └── HMAC(value) → Searchable Hash
@@ -151,7 +154,8 @@ Property-level attribute to mark a field for encryption.
     encryptedProperty: 'email',      // Optional: defaults to property name
     plainProperty: 'plainEmail',     // Optional: defaults to 'plain' + PropertyName
     hashField: true,                 // Optional: create searchable hash
-    hashProperty: 'emailHash'        // Optional: property for the hash
+    hashProperty: 'emailHash',       // Optional: property for the hash
+    secureHash: false                // Optional: keep SHA-256 compatibility (default)
 )]
 private ?string $email = null;
 ```
@@ -162,6 +166,7 @@ private ?string $email = null;
 | `plainProperty` | string\|null | `'plain' + ucfirst(name)` | Transient property for decrypted value |
 | `hashField` | bool | `false` | Whether to compute SHA-256 hash |
 | `hashProperty` | string\|null | `name + 'Hash'` | Property storing the hash |
+| `secureHash` | bool | `false` | Use secureHash() (HMAC-SHA256) instead of hash() (SHA-256) |
 
 ## Naming Conventions
 
@@ -195,6 +200,21 @@ public function findByEmail(string $email): ?User
     return $this->findOneBy(['emailHash' => $hash]);
 }
 ```
+
+### Secure Hash Migration (Recommended for Existing Projects)
+
+For stronger hash protection in existing systems:
+
+1. Upgrade to v1.1.x
+2. Set `secureHash: true` (attribute) or `hash_secure: true` (YAML) for the target fields
+3. Keep `previous_keys` configured so old encrypted values remain decryptable
+4. Run key rotation:
+   ```bash
+   php bin/console field-encryption:rotate-keys --wizard
+   ```
+5. Rebuild any DB indexes/constraints that depend on hash columns (hash values change)
+
+This flow re-encrypts values and rewrites hash columns using `secureHash()`.
 
 ## Entities with Integer IDs
 
@@ -315,9 +335,9 @@ class User
 
 1. **On persist/update**: The listener reads the `plain*` property, encrypts it with AES-256-CBC using a derived key, and stores it in the encrypted property
 2. **On load**: The listener reads the encrypted property, decrypts it, and populates the `plain*` property
-3. **Encryption payload**: Base64-encoded JSON containing IV and encrypted value:
+3. **Encryption payload**: Base64-encoded JSON containing IV, encrypted value, and integrity MAC:
    ```json
-   {"iv": "base64...", "value": "encrypted..."}
+   {"iv": "base64...", "value": "encrypted...", "mac": "hmac-sha256..."}
    ```
-4. **Key derivation**: `HMAC-SHA256(entity_ulid, master_key)` ensures unique keys per entity
+4. **Key derivation**: `HKDF(master_key, field-encryption-v1)` + `HMAC-SHA256(entity_ulid, purpose_key)` ensures unique keys per entity
 5. **Hash computation**: `SHA-256(lowercase(trim(value)))` for searchable hash

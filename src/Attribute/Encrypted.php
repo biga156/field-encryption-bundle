@@ -38,12 +38,15 @@ class Encrypted
      * @param bool        $hashField         Whether to also create a hash of the value for searchability.
      * @param string|null $hashProperty      The property name that stores the hash (for unique constraints, etc.).
      *                                       If null and hashField is true, defaults to propertyName + 'Hash'.
+     * @param bool        $secureHash        Whether to use secureHash() (HMAC-SHA256) instead of hash() (SHA-256).
+     *                                       Defaults to false for backward compatibility.
      */
     public function __construct(
         public readonly ?string $encryptedProperty = null,
         public readonly ?string $plainProperty = null,
         public readonly bool $hashField = false,
         public readonly ?string $hashProperty = null,
+        public readonly bool $secureHash = false,
     ) {
     }
 }

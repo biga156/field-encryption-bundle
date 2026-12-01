@@ -16,7 +16,7 @@ use Caeligo\FieldEncryptionBundle\Model\EncryptedFileData;
  *
  * Features:
  * - AES-256-GCM authenticated encryption (faster than CBC with HMAC)
- * - Chunk-based processing for memory efficiency
+ * - Configurable limits and optional compression
  * - Support for multiple key versions (for key rotation)
  * - Optional gzip compression before encryption
  * - Metadata storage within the encrypted payload

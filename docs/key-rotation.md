@@ -35,8 +35,7 @@ field_encryption:
     encryption_key: '%env(FIELD_ENCRYPTION_KEY_V2)%'  # Current key
     key_version: 2
     previous_keys:
-        - version: 1
-          key: '%env(FIELD_ENCRYPTION_KEY_V1)%'      # Previous key
+        1: '%env(FIELD_ENCRYPTION_KEY_V1)%'          # Previous key
 ```
 
 ### After Rotation Complete
@@ -71,8 +70,7 @@ field_encryption:
     encryption_key: '%env(FIELD_ENCRYPTION_KEY_V2)%'
     key_version: 2
     previous_keys:
-        - version: 1
-          key: '%env(FIELD_ENCRYPTION_KEY_V1)%'
+        1: '%env(FIELD_ENCRYPTION_KEY_V1)%'
 ```
 
 ### Step 3: Deploy Configuration
@@ -208,10 +206,8 @@ field_encryption:
     encryption_key: '%env(FIELD_ENCRYPTION_KEY_V3)%'
     key_version: 3
     previous_keys:
-        - version: 1
-          key: '%env(FIELD_ENCRYPTION_KEY_V1)%'
-        - version: 2
-          key: '%env(FIELD_ENCRYPTION_KEY_V2)%'
+        1: '%env(FIELD_ENCRYPTION_KEY_V1)%'
+        2: '%env(FIELD_ENCRYPTION_KEY_V2)%'
 ```
 
 The bundle will automatically use the correct key based on the version stored in each encrypted payload.
