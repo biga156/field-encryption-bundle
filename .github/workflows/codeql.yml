@@ -10,27 +10,58 @@ on:
     - cron: '20 3 * * 1'
 
 jobs:
+  detect-language:
+    name: Detect supported CodeQL language
+    runs-on: ubuntu-latest
+    outputs:
+      language: ${{ steps.detect.outputs.language }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Detect language
+        id: detect
+        run: |
+          if git ls-files '*.js' '*.jsx' '*.ts' '*.tsx' | grep -q .; then
+            echo "language=javascript-typescript" >> "$GITHUB_OUTPUT"
+          elif git ls-files '*.py' | grep -q .; then
+            echo "language=python" >> "$GITHUB_OUTPUT"
+          elif git ls-files '*.java' '*.kt' | grep -q .; then
+            echo "language=java-kotlin" >> "$GITHUB_OUTPUT"
+          elif git ls-files '*.go' | grep -q .; then
+            echo "language=go" >> "$GITHUB_OUTPUT"
+          elif git ls-files '*.rb' | grep -q .; then
+            echo "language=ruby" >> "$GITHUB_OUTPUT"
+          elif git ls-files '*.cs' | grep -q .; then
+            echo "language=csharp" >> "$GITHUB_OUTPUT"
+          elif git ls-files '*.swift' | grep -q .; then
+            echo "language=swift" >> "$GITHUB_OUTPUT"
+          elif git ls-files '*.rs' | grep -q .; then
+            echo "language=rust" >> "$GITHUB_OUTPUT"
+          elif git ls-files '*.c' '*.cc' '*.cpp' '*.h' '*.hpp' | grep -q .; then
+            echo "language=c-cpp" >> "$GITHUB_OUTPUT"
+          else
+            echo "language=" >> "$GITHUB_OUTPUT"
+          fi
+
   analyze:
-    name: Analyze (php)
+    name: Analyze (${{ needs.detect-language.outputs.language || 'none' }})
+    needs: detect-language
+    if: needs.detect-language.outputs.language != ''
     runs-on: ubuntu-latest
     permissions:
       actions: read
       contents: read
       security-events: write
 
-    strategy:
-      fail-fast: false
-      matrix:
-        language: ['php']
-
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       - name: Initialize CodeQL
-        uses: github/codeql-action/init@v3
+        uses: github/codeql-action/init@v4
         with:
-          languages: ${{ matrix.language }}
+          languages: ${{ needs.detect-language.outputs.language }}
 
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
@@ -42,5 +73,16 @@ jobs:
         run: composer install --prefer-dist --no-progress --no-interaction
 
       - name: Perform CodeQL Analysis
-        uses: github/codeql-action/analyze@v3
+        uses: github/codeql-action/analyze@v4
+
+  no-supported-language:
+    name: CodeQL skipped
+    needs: detect-language
+    if: needs.detect-language.outputs.language == ''
+    runs-on: ubuntu-latest
+    steps:
+      - name: Explain skip
+        run: |
+          echo "No CodeQL-supported language detected in repository."
+          echo "Skipping CodeQL analysis to avoid false workflow failures."
 
